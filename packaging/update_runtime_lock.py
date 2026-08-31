@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -30,9 +31,12 @@ def main() -> None:
         )
     if manifest.get("allowScripts") != ALLOWED_INSTALL_SCRIPTS:
         raise SystemExit("runtime-package/package.json allowScripts does not match packaging/manifest.py")
+    npm = shutil.which("npm")
+    if npm is None:
+        raise SystemExit("npm is not available on PATH")
     subprocess.run(
         [
-            "npm",
+            npm,
             "install",
             "--package-lock-only",
             "--ignore-scripts",

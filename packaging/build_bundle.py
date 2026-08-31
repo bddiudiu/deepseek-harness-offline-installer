@@ -79,6 +79,15 @@ def run(command: list[str], *, cwd: Path, env: dict[str, str] | None = None) -> 
     return completed.stdout.strip()
 
 
+def required_command(name: str) -> str:
+    """Resolve commands explicitly so Windows can launch npm.cmd via CreateProcess."""
+
+    executable = shutil.which(name)
+    if executable is None:
+        raise RuntimeError(f"required build command is not available on PATH: {name}")
+    return executable
+
+
 def verify_runtime_lock() -> None:
     manifest_path = RUNTIME_PACKAGE / "package.json"
     lock_path = RUNTIME_PACKAGE / "package-lock.json"
@@ -114,9 +123,11 @@ def prepare_runtime_app(destination: Path) -> None:
             "npm_config_update_notifier": "false",
         }
     )
+    npm = required_command("npm")
+    node = required_command("node")
     run(
         [
-            "npm",
+            npm,
             "ci",
             "--omit=dev",
             "--include=optional",
@@ -136,7 +147,7 @@ def prepare_runtime_app(destination: Path) -> None:
         "import('@deepseek-ai/dsh-subprocess-local')])"
         ".then(()=>console.log('native runtime imports passed'))"
     )
-    run(["node", "--input-type=module", "--eval", native_probe], cwd=destination, env=environment)
+    run([node, "--input-type=module", "--eval", native_probe], cwd=destination, env=environment)
     (destination / ".dsh-runtime-platform").write_text(f"{host_platform()}\n", encoding="utf-8")
 
 
