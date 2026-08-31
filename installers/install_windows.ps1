@@ -24,27 +24,42 @@ if ([string]$PayloadManifest.platform -ne "win-x64") {
 }
 
 $PortableMode = $Portable -or (Test-TruthyValue $env:DSH_PORTABLE_MODE)
-if ($PortableMode) {
-    $InstallHome = Assert-SafeProductPath $BundleRoot
-} elseif (-not [string]::IsNullOrWhiteSpace($env:DSH_INSTALL_HOME)) {
-    $InstallHome = Assert-SafeProductPath $env:DSH_INSTALL_HOME
-} else {
-    $InstallHome = Assert-SafeProductPath (Join-Path $env:LOCALAPPDATA "Programs\DeepSeek Harness")
-}
-$DshHome = if ($PortableMode -and [string]::IsNullOrWhiteSpace($env:DSH_HOME)) {
-    Join-Path $BundleRoot ".dsh"
-} else {
-    Resolve-DshHome
-}
-$DshHome = Assert-SafeDshHomePath -Path $DshHome
-New-Item -ItemType Directory -Force -Path $DshHome | Out-Null
-$HomeMarker = Join-Path $DshHome ".deepseek-harness-home"
-$HomeMarkerCreated = -not (Test-Path -LiteralPath $HomeMarker)
 $StatePath = if ($PortableMode) {
     Get-PortableInstallerStatePath -BundleRoot $BundleRoot
 } else {
     Get-GlobalInstallerStatePath
 }
+$ExistingState = if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
+    Get-Content -LiteralPath $StatePath -Raw -Encoding UTF8 | ConvertFrom-Json
+} else {
+    $null
+}
+if ($PortableMode) {
+    $InstallHome = Assert-SafeProductPath $BundleRoot
+} elseif (-not [string]::IsNullOrWhiteSpace($env:DSH_INSTALL_HOME)) {
+    $InstallHome = Assert-SafeProductPath $env:DSH_INSTALL_HOME
+} elseif ($null -ne $ExistingState -and -not [string]::IsNullOrWhiteSpace([string]$ExistingState.install_home)) {
+    $InstallHome = Assert-SafeProductPath ([string]$ExistingState.install_home)
+} else {
+    $InstallHome = Assert-SafeProductPath (Join-Path $env:LOCALAPPDATA "Programs\DeepSeek Harness")
+}
+$DshHome = if (-not [string]::IsNullOrWhiteSpace($env:DSH_HOME)) {
+    Resolve-DshHome
+} elseif ($null -ne $ExistingState -and -not [string]::IsNullOrWhiteSpace([string]$ExistingState.dsh_home)) {
+    [System.IO.Path]::GetFullPath([string]$ExistingState.dsh_home)
+} elseif ($PortableMode) {
+    Join-Path $BundleRoot ".dsh"
+} else {
+    Resolve-DshHome
+}
+$DshHome = Assert-SafeDshHomePath -Path $DshHome
+$PortableDefaultDshHome = [System.IO.Path]::GetFullPath((Join-Path $BundleRoot ".dsh")).TrimEnd('\')
+if (-not $PortableMode -or -not $DshHome.Equals($PortableDefaultDshHome, [StringComparison]::OrdinalIgnoreCase)) {
+    Assert-DisjointProductPaths -InstallHome $InstallHome -DshHome $DshHome
+}
+New-Item -ItemType Directory -Force -Path $DshHome | Out-Null
+$HomeMarker = Join-Path $DshHome ".deepseek-harness-home"
+$HomeMarkerCreated = -not (Test-Path -LiteralPath $HomeMarker)
 $PreviousStateBytes = if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
     [System.IO.File]::ReadAllBytes($StatePath)
 } else {
@@ -52,14 +67,12 @@ $PreviousStateBytes = if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
 }
 $Backup = $null
 $PreviousUserInstallHome = [Environment]::GetEnvironmentVariable("DSH_INSTALL_HOME", "User")
+$PreviousUserDshHome = [Environment]::GetEnvironmentVariable("DSH_HOME", "User")
 $PreviousUserPath = Get-UserPathValue
 
 try {
-    try {
-        $OldState = Read-InstallerState -BundleRoot $BundleRoot
-        Stop-DshWebServer -State $OldState | Out-Null
-    } catch {
-        if ($_.Exception.Message -notlike "*not installed*") { Write-Verbose $_.Exception.Message }
+    if ($null -ne $ExistingState) {
+        Stop-DshWebServer -State $ExistingState | Out-Null
     }
 
     if (-not $PortableMode) {
@@ -148,6 +161,7 @@ exit /b %errorlevel%
         Copy-Item -LiteralPath (Join-Path $BundleRoot "installers\common_windows.ps1") -Destination $StateDirectory -Force
         Copy-Item -LiteralPath (Join-Path $BundleRoot "installers\uninstall_windows.ps1") -Destination $StateDirectory -Force
         [Environment]::SetEnvironmentVariable("DSH_INSTALL_HOME", $InstallHome, "User")
+        [Environment]::SetEnvironmentVariable("DSH_HOME", $DshHome, "User")
         if (-not $NoPath) { Add-UserPathEntry -Entry $BinHome }
         $UninstallShim = @"
 @echo off
@@ -187,6 +201,7 @@ exit /b %errorlevel%
     }
     if (-not $PortableMode) {
         [Environment]::SetEnvironmentVariable("DSH_INSTALL_HOME", $PreviousUserInstallHome, "User")
+        [Environment]::SetEnvironmentVariable("DSH_HOME", $PreviousUserDshHome, "User")
         if (-not $NoPath) { [Environment]::SetEnvironmentVariable("Path", $PreviousUserPath, "User") }
     }
     if ($HomeMarkerCreated) {

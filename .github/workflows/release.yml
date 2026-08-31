@@ -34,10 +34,26 @@ jobs:
           Expand-Archive dist/deepseek-harness-offline-installer-win-x64.zip -DestinationPath build/smoke
           $bundle = Resolve-Path build/smoke/deepseek-harness-offline-installer-win-x64
 
+          $env:DSH_INSTALL_HOME = Join-Path $env:RUNNER_TEMP "dsh-invalid-overlap"
+          $env:DSH_HOME = $env:DSH_INSTALL_HOME
+          $failedStatusFile = Join-Path $env:RUNNER_TEMP "dsh-silent-failed-status.json"
+          & "$bundle/install-silent.cmd" -NoPath -StatusFile $failedStatusFile
+          if ($LASTEXITCODE -eq 0) { exit 1 }
+          $failedStatus = Get-Content -LiteralPath $failedStatusFile -Raw -Encoding UTF8 | ConvertFrom-Json
+          if ($failedStatus.ok -or $failedStatus.state -ne "failed" -or $failedStatus.exit_code -eq 0) { exit 1 }
+
           $env:DSH_INSTALL_HOME = Join-Path $env:RUNNER_TEMP "dsh-normal-runtime"
           $env:DSH_HOME = Join-Path $env:RUNNER_TEMP "dsh-normal-home"
-          & "$bundle/install.cmd" -NoStart -NoPath -NoPause
+          $statusFile = Join-Path $env:RUNNER_TEMP "dsh-silent-status.json"
+          $logFile = Join-Path $env:RUNNER_TEMP "dsh-silent-install.log"
+          & "$bundle/install-silent.cmd" -NoPath -StatusFile $statusFile -LogFile $logFile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $status = Get-Content -LiteralPath $statusFile -Raw -Encoding UTF8 | ConvertFrom-Json
+          if (-not $status.ok -or $status.state -ne "succeeded" -or $status.exit_code -ne 0) { exit 1 }
+          if ([string]$status.install_home -ne [string]$env:DSH_INSTALL_HOME) { exit 1 }
+          if ([string]$status.dsh_home -ne [string]$env:DSH_HOME) { exit 1 }
+          if (-not (Test-Path -LiteralPath $logFile -PathType Leaf)) { exit 1 }
+          if (Test-Path -LiteralPath (Join-Path $env:DSH_HOME "run\dsh-web.pid.json")) { exit 1 }
           & "$bundle/verify.cmd"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bundle/uninstall.cmd" -RemoveHome -NoPause

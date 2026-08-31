@@ -259,7 +259,15 @@ def copy_installer_files(bundle_root: Path, target: str) -> None:
     shutil.copytree(ROOT / "installers", bundle_root / "installers")
     shutil.copytree(ROOT / "scripts", bundle_root / "scripts")
     if target.startswith("win-"):
-        for name in ("install.cmd", "launch.cmd", "shutdown.cmd", "repair.cmd", "uninstall.cmd", "verify.cmd"):
+        for name in (
+            "install.cmd",
+            "install-silent.cmd",
+            "launch.cmd",
+            "shutdown.cmd",
+            "repair.cmd",
+            "uninstall.cmd",
+            "verify.cmd",
+        ):
             shutil.copy2(ROOT / name, bundle_root / name)
     else:
         for name in ("install.sh", "launch.sh", "shutdown.sh", "repair.sh", "uninstall.sh", "verify.sh"):

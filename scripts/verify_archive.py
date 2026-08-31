@@ -131,7 +131,7 @@ def verify(archive: Path) -> None:
             "licenses/deepseek-harness/THIRD_PARTY_NOTICES.md",
         ]
         required.extend(
-            ["install.cmd", "launch.cmd", "uninstall.cmd"]
+            ["install.cmd", "install-silent.cmd", "launch.cmd", "uninstall.cmd"]
             if platform == "win-x64"
             else ["install.sh", "launch.sh", "uninstall.sh"]
         )

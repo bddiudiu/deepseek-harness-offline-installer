@@ -75,6 +75,29 @@ uninstall.cmd -RemoveHome
 - `DSH_NO_PAUSE=1`：脚本结束时不等待按键；
 - `DSH_UNINSTALL_REMOVE_HOME=1`：卸载时同时删除用户数据。
 
+### 环境变量与静默安装
+
+不需要目录选择窗口。安装器只通过环境变量接收自定义目录；两个目录必须彼此独立，不能
+相同或互相嵌套：
+
+```cmd
+set "DSH_INSTALL_HOME=D:\Apps\DeepSeek Harness"
+set "DSH_HOME=D:\Data\DeepSeek Harness"
+install-silent.cmd -StatusFile "D:\Logs\dsh-install.json" -LogFile "D:\Logs\dsh-install.log"
+```
+
+`install-silent.cmd` 不要求输入、不暂停、不打开浏览器，并且默认不启动 Harness。返回码为
+`0` 表示安装成功，非 `0` 表示失败。可选参数：
+
+- `-NoPath`：不修改当前用户 `Path`；
+- `-Portable`：启用便携模式；
+- `-StatusFile <路径>`：原子写入机器可读的 `running`、`succeeded` 或 `failed` 状态 JSON；
+- `-LogFile <路径>`：保存完整安装日志；若只指定状态文件，日志默认使用同名 `.log`。
+
+静默安装完成后，如需启动服务但仍不打开浏览器，可运行 `launch.cmd -NoOpen`。非便携安装
+成功后会把最终的 `DSH_INSTALL_HOME` 和 `DSH_HOME` 写入当前用户环境变量；修复或升级时，
+显式设置的进程环境变量优先于上一次安装状态。
+
 ## macOS / Linux 安装
 
 解压对应平台包后运行：

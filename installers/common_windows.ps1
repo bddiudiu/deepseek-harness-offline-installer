@@ -64,7 +64,9 @@ function Write-InstallerState {
         [Parameter(Mandatory = $true)][System.Collections.IDictionary]$State,
         [Parameter(Mandatory = $true)][string]$Path
     )
-    Write-Utf8NoBom -Path $Path -Content (($State | ConvertTo-Json -Depth 6) + "`n")
+    $Temporary = "{0}.{1}.tmp" -f $Path, [Guid]::NewGuid().ToString("N")
+    Write-Utf8NoBom -Path $Temporary -Content (($State | ConvertTo-Json -Depth 6) + "`n")
+    Move-Item -LiteralPath $Temporary -Destination $Path -Force
 }
 
 function Resolve-DshHome {
@@ -151,6 +153,22 @@ function Assert-SafeProductPath {
     }
     if ($Full.Length -lt 12) { throw "Install root is unexpectedly broad: $Full" }
     return $Full
+}
+
+function Assert-DisjointProductPaths {
+    param(
+        [Parameter(Mandatory = $true)][string]$InstallHome,
+        [Parameter(Mandatory = $true)][string]$DshHome
+    )
+    $Runtime = [System.IO.Path]::GetFullPath($InstallHome).TrimEnd('\')
+    $Data = [System.IO.Path]::GetFullPath($DshHome).TrimEnd('\')
+    if (
+        $Runtime.Equals($Data, [StringComparison]::OrdinalIgnoreCase) -or
+        $Runtime.StartsWith("$Data\", [StringComparison]::OrdinalIgnoreCase) -or
+        $Data.StartsWith("$Runtime\", [StringComparison]::OrdinalIgnoreCase)
+    ) {
+        throw "DSH_INSTALL_HOME and DSH_HOME must be separate directories: runtime=$Runtime; data=$Data"
+    }
 }
 
 function Get-DshEntrypoints {

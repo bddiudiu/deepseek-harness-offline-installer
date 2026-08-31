@@ -65,6 +65,31 @@ Use `uninstall.cmd -RemoveHome` only when the Harness settings, credentials,
 sessions, logs, and other data under `DSH_HOME` should also be deleted. Ordinary
 uninstall preserves that directory.
 
+#### Environment variables and silent install
+
+No directory chooser is used. Set `DSH_INSTALL_HOME` for the runtime and
+`DSH_HOME` for Harness user data; the two directories must be separate and
+must not contain one another:
+
+```cmd
+set "DSH_INSTALL_HOME=D:\Apps\DeepSeek Harness"
+set "DSH_HOME=D:\Data\DeepSeek Harness"
+install-silent.cmd -StatusFile "D:\Logs\dsh-install.json" -LogFile "D:\Logs\dsh-install.log"
+```
+
+`install-silent.cmd` is non-interactive, never pauses or opens a browser, and
+does not start Harness by default. Exit code `0` means success. Use `-NoPath`
+to leave the user `Path` unchanged, `-Portable` for portable mode,
+`-StatusFile <path>` for atomic machine-readable status JSON, and
+`-LogFile <path>` for the complete install log. If only `-StatusFile` is set,
+the log uses the same base name with a `.log` extension. To start the service
+without opening a browser afterwards, run `launch.cmd -NoOpen`.
+
+A successful non-portable install persists the resolved `DSH_INSTALL_HOME` and
+`DSH_HOME` as current-user environment variables. Explicit process environment
+variables take precedence over the previous installer state during repair or
+upgrade.
+
 ### macOS and Linux
 
 Extract the matching archive and run:

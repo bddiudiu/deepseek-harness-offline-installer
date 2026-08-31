@@ -33,6 +33,10 @@ try {
         if ($SavedInstallHome -and $SavedInstallHome.Equals($InstallHome, [StringComparison]::OrdinalIgnoreCase)) {
             [Environment]::SetEnvironmentVariable("DSH_INSTALL_HOME", $null, "User")
         }
+        $SavedDshHome = [Environment]::GetEnvironmentVariable("DSH_HOME", "User")
+        if ($SavedDshHome -and $SavedDshHome.Equals($DshHome, [StringComparison]::OrdinalIgnoreCase)) {
+            [Environment]::SetEnvironmentVariable("DSH_HOME", $null, "User")
+        }
         Remove-Item -LiteralPath $InstallHome -Recurse -Force
         Remove-Item -LiteralPath ([string]$State.state_path) -Force -ErrorAction SilentlyContinue
         Write-Host "DeepSeek Harness runtime removed: $InstallHome"
