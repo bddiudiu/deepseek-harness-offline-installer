@@ -15,6 +15,15 @@ try {
     if ($RemoveHome -or (Test-TruthyValue $env:DSH_UNINSTALL_REMOVE_HOME)) {
         $RemovableHome = Assert-RemovableDshHome -Path $DshHome
     }
+    $ProgramFilesRoot = if ($env:ProgramFiles) { $env:ProgramFiles } else { "C:\Program Files" }
+    $ProgramDataRoot = if ($env:ProgramData) { $env:ProgramData } else { "C:\ProgramData" }
+    $RequiresAdministrator = -not $PortableMode -and (
+        (Test-PathUnderRoot -Path $InstallHome -Root $ProgramFilesRoot) -or
+        ($null -ne $RemovableHome -and (Test-PathUnderRoot -Path $RemovableHome -Root $ProgramDataRoot))
+    )
+    if ($RequiresAdministrator -and -not (Test-IsAdministrator)) {
+        throw "Uninstalling the default Windows installation requires administrator rights. Run uninstall.cmd and accept the UAC prompt."
+    }
     if (-not $PortableMode) {
         $ManifestPath = Join-Path $InstallHome "manifest.json"
         if (-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)) {
@@ -29,13 +38,13 @@ try {
         Write-Host "Portable launchers removed. The extracted offline payload was preserved."
     } else {
         Remove-UserPathEntry -Entry (Join-Path $InstallHome "bin")
-        $SavedInstallHome = [Environment]::GetEnvironmentVariable("DSH_INSTALL_HOME", "User")
+        $SavedInstallHome = Get-TargetUserEnvironmentVariable -Name "DSH_INSTALL_HOME"
         if ($SavedInstallHome -and $SavedInstallHome.Equals($InstallHome, [StringComparison]::OrdinalIgnoreCase)) {
-            [Environment]::SetEnvironmentVariable("DSH_INSTALL_HOME", $null, "User")
+            Set-TargetUserEnvironmentVariable -Name "DSH_INSTALL_HOME" -Value $null
         }
-        $SavedDshHome = [Environment]::GetEnvironmentVariable("DSH_HOME", "User")
+        $SavedDshHome = Get-TargetUserEnvironmentVariable -Name "DSH_HOME"
         if ($SavedDshHome -and $SavedDshHome.Equals($DshHome, [StringComparison]::OrdinalIgnoreCase)) {
-            [Environment]::SetEnvironmentVariable("DSH_HOME", $null, "User")
+            Set-TargetUserEnvironmentVariable -Name "DSH_HOME" -Value $null
         }
         Remove-Item -LiteralPath $InstallHome -Recurse -Force
         Remove-Item -LiteralPath ([string]$State.state_path) -Force -ErrorAction SilentlyContinue

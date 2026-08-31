@@ -9,15 +9,11 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
+. (Join-Path $PSScriptRoot "common_windows.ps1")
+
 function Resolve-OutputPath {
     param([Parameter(Mandatory = $true)][string]$Path)
     return [System.IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($Path))
-}
-
-function Test-TruthyValue {
-    param([AllowNull()][string]$Value)
-    if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
-    return @("1", "true", "yes", "on") -contains $Value.Trim().ToLowerInvariant()
 }
 
 function Ensure-ParentDirectory {
@@ -71,8 +67,7 @@ function Read-ResultState {
     $StatePath = if ($PortableMode) {
         Join-Path $BundleRoot ".dsh-installer-state.json"
     } else {
-        if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { return $null }
-        Join-Path $env:LOCALAPPDATA "DeepSeekHarness\installer-state.json"
+        Get-GlobalInstallerStatePath
     }
     if (-not (Test-Path -LiteralPath $StatePath -PathType Leaf)) { return $null }
     return (Get-Content -LiteralPath $StatePath -Raw -Encoding UTF8 | ConvertFrom-Json)

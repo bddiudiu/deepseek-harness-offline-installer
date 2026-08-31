@@ -11,11 +11,132 @@ function Get-BundleRoot {
     return (Split-Path -Parent $PSScriptRoot)
 }
 
-function Get-InstallerStateDirectory {
-    if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
-        throw "LOCALAPPDATA is not available."
+function Get-WindowsDefaultInstallHome {
+    $ProgramFilesRoot = if ($env:ProgramFiles) { $env:ProgramFiles } else { "C:\Program Files" }
+    return (Join-Path $ProgramFilesRoot "StarSoftComm\ZhanClaw\Deepseek")
+}
+
+function Get-WindowsDefaultDshHome {
+    $ProgramDataRoot = if ($env:ProgramData) { $env:ProgramData } else { "C:\ProgramData" }
+    return (Join-Path $ProgramDataRoot "SSC\Deepseek")
+}
+
+function Test-PathUnderRoot {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Root
+    )
+    $FullPath = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $FullRoot = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
+    return (
+        $FullPath.Equals($FullRoot, [StringComparison]::OrdinalIgnoreCase) -or
+        $FullPath.StartsWith("$FullRoot\", [StringComparison]::OrdinalIgnoreCase)
+    )
+}
+
+function Test-IsAdministrator {
+    $Identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    $Principal = New-Object System.Security.Principal.WindowsPrincipal($Identity)
+    return $Principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Get-CurrentUserSid {
+    return [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+}
+
+function Get-InstallerTargetUserSid {
+    if ($env:DSH_INSTALLER_USER_SID -and $env:DSH_INSTALLER_USER_SID -match '^S-\d-\d+-.+') {
+        return $env:DSH_INSTALLER_USER_SID
     }
-    return (Join-Path $env:LOCALAPPDATA "DeepSeekHarness")
+    return Get-CurrentUserSid
+}
+
+function Get-InstallerTargetUserProfile {
+    $TargetSid = Get-InstallerTargetUserSid
+    if ($TargetSid -eq (Get-CurrentUserSid)) {
+        $CurrentProfile = [Environment]::GetFolderPath("UserProfile")
+        if (-not [string]::IsNullOrWhiteSpace($CurrentProfile)) { return $CurrentProfile }
+    }
+    try {
+        $ProfileKey = "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$TargetSid"
+        $ProfilePath = (Get-ItemProperty -LiteralPath $ProfileKey -Name "ProfileImagePath" -ErrorAction Stop).ProfileImagePath
+        if (-not [string]::IsNullOrWhiteSpace($ProfilePath)) {
+            return [Environment]::ExpandEnvironmentVariables($ProfilePath)
+        }
+    } catch {
+    }
+    throw "Unable to resolve the installer target user profile for SID $TargetSid."
+}
+
+function Open-TargetUserEnvironmentKey {
+    param([Parameter(Mandatory = $true)][bool]$Writable)
+    $UsersRoot = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
+        [Microsoft.Win32.RegistryHive]::Users,
+        [Microsoft.Win32.RegistryView]::Default
+    )
+    try {
+        $KeyPath = "$(Get-InstallerTargetUserSid)\Environment"
+        $Key = if ($Writable) {
+            $UsersRoot.CreateSubKey($KeyPath)
+        } else {
+            $UsersRoot.OpenSubKey($KeyPath, $false)
+        }
+        if ($null -eq $Key) { throw "Could not open HKEY_USERS\$KeyPath" }
+        return $Key
+    } finally {
+        $UsersRoot.Dispose()
+    }
+}
+
+function Get-TargetUserEnvironmentVariable {
+    param([Parameter(Mandatory = $true)][string]$Name)
+    $Key = $null
+    try {
+        $Key = Open-TargetUserEnvironmentKey -Writable $false
+        return $Key.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    } catch {
+        return $null
+    } finally {
+        if ($null -ne $Key) { $Key.Dispose() }
+    }
+}
+
+function Get-TargetUserEnvironmentValueKind {
+    param([Parameter(Mandatory = $true)][string]$Name)
+    $Key = $null
+    try {
+        $Key = Open-TargetUserEnvironmentKey -Writable $false
+        try { return $Key.GetValueKind($Name) } catch { return [Microsoft.Win32.RegistryValueKind]::String }
+    } catch {
+        return [Microsoft.Win32.RegistryValueKind]::String
+    } finally {
+        if ($null -ne $Key) { $Key.Dispose() }
+    }
+}
+
+function Set-TargetUserEnvironmentVariable {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [AllowNull()][string]$Value,
+        [Microsoft.Win32.RegistryValueKind]$Kind = [Microsoft.Win32.RegistryValueKind]::String
+    )
+    $Key = Open-TargetUserEnvironmentKey -Writable $true
+    try {
+        if ($null -eq $Value) {
+            $Key.DeleteValue($Name, $false)
+        } else {
+            $Key.SetValue($Name, $Value, $Kind)
+        }
+    } finally {
+        $Key.Dispose()
+    }
+}
+
+function Get-InstallerStateDirectory {
+    if ((Get-InstallerTargetUserSid) -eq (Get-CurrentUserSid) -and -not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        return (Join-Path $env:LOCALAPPDATA "DeepSeekHarness")
+    }
+    return (Join-Path (Get-InstallerTargetUserProfile) "AppData\Local\DeepSeekHarness")
 }
 
 function Get-GlobalInstallerStatePath {
@@ -73,9 +194,18 @@ function Resolve-DshHome {
     if (-not [string]::IsNullOrWhiteSpace($env:DSH_HOME)) {
         return [System.IO.Path]::GetFullPath($env:DSH_HOME)
     }
-    $UserHome = [Environment]::GetFolderPath("UserProfile")
-    if ([string]::IsNullOrWhiteSpace($UserHome)) { throw "Unable to resolve the current user profile." }
-    return (Join-Path $UserHome ".dsh")
+    return (Get-WindowsDefaultDshHome)
+}
+
+function Grant-DshHomeAccess {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if (-not (Get-Command icacls.exe -ErrorAction SilentlyContinue)) {
+        throw "icacls.exe was not found; cannot grant standard Users modify access to $Path."
+    }
+    & icacls.exe $Path /grant "*S-1-5-32-545:(OI)(CI)M" /T /C | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not grant standard Users modify access to $Path."
+    }
 }
 
 function Write-DshHomeMarker {
@@ -97,7 +227,7 @@ function Write-DshHomeMarker {
 function Assert-SafeDshHomePath {
     param([Parameter(Mandatory = $true)][string]$Path)
     $Full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
-    $UserProfile = [System.IO.Path]::GetFullPath([Environment]::GetFolderPath("UserProfile")).TrimEnd('\')
+    $UserProfile = [System.IO.Path]::GetFullPath((Get-InstallerTargetUserProfile)).TrimEnd('\')
     $Forbidden = @(
         [System.IO.Path]::GetPathRoot($Full),
         $UserProfile,
@@ -258,7 +388,7 @@ function Stop-DshWebServer {
 }
 
 function Get-UserPathValue {
-    $Value = [Environment]::GetEnvironmentVariable("Path", "User")
+    $Value = Get-TargetUserEnvironmentVariable -Name "Path"
     if ($null -eq $Value) { return "" }
     return $Value
 }
@@ -268,7 +398,8 @@ function Add-UserPathEntry {
     $Current = Get-UserPathValue
     $Parts = @($Current -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     if (-not ($Parts | Where-Object { $_.TrimEnd('\').Equals($Entry.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) })) {
-        [Environment]::SetEnvironmentVariable("Path", (($Parts + $Entry) -join ';'), "User")
+        $Kind = Get-TargetUserEnvironmentValueKind -Name "Path"
+        Set-TargetUserEnvironmentVariable -Name "Path" -Value (($Parts + $Entry) -join ';') -Kind $Kind
     }
 }
 
@@ -278,7 +409,9 @@ function Remove-UserPathEntry {
         -not [string]::IsNullOrWhiteSpace($_) -and
         -not $_.TrimEnd('\').Equals($Entry.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)
     })
-    [Environment]::SetEnvironmentVariable("Path", ($Parts -join ';'), "User")
+    $Kind = Get-TargetUserEnvironmentValueKind -Name "Path"
+    $Value = if ($Parts.Count -eq 0) { $null } else { $Parts -join ';' }
+    Set-TargetUserEnvironmentVariable -Name "Path" -Value $Value -Kind $Kind
 }
 
 function Escape-CmdLiteral {

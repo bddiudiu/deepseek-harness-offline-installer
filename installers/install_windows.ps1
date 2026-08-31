@@ -41,7 +41,7 @@ if ($PortableMode) {
 } elseif ($null -ne $ExistingState -and -not [string]::IsNullOrWhiteSpace([string]$ExistingState.install_home)) {
     $InstallHome = Assert-SafeProductPath ([string]$ExistingState.install_home)
 } else {
-    $InstallHome = Assert-SafeProductPath (Join-Path $env:LOCALAPPDATA "Programs\DeepSeek Harness")
+    $InstallHome = Assert-SafeProductPath (Get-WindowsDefaultInstallHome)
 }
 $DshHome = if (-not [string]::IsNullOrWhiteSpace($env:DSH_HOME)) {
     Resolve-DshHome
@@ -57,7 +57,19 @@ $PortableDefaultDshHome = [System.IO.Path]::GetFullPath((Join-Path $BundleRoot "
 if (-not $PortableMode -or -not $DshHome.Equals($PortableDefaultDshHome, [StringComparison]::OrdinalIgnoreCase)) {
     Assert-DisjointProductPaths -InstallHome $InstallHome -DshHome $DshHome
 }
+$ProgramFilesRoot = if ($env:ProgramFiles) { $env:ProgramFiles } else { "C:\Program Files" }
+$ProgramDataRoot = if ($env:ProgramData) { $env:ProgramData } else { "C:\ProgramData" }
+$RequiresAdministrator = -not $PortableMode -and (
+    (Test-PathUnderRoot -Path $InstallHome -Root $ProgramFilesRoot) -or
+    (Test-PathUnderRoot -Path $DshHome -Root $ProgramDataRoot)
+)
+if ($RequiresAdministrator -and -not (Test-IsAdministrator)) {
+    throw "Windows default installation writes to $InstallHome and $DshHome and requires administrator rights. Run install.cmd and accept the UAC prompt, or run install-silent.cmd from an elevated shell."
+}
 New-Item -ItemType Directory -Force -Path $DshHome | Out-Null
+if (-not $PortableMode -and (Test-PathUnderRoot -Path $DshHome -Root $ProgramDataRoot)) {
+    Grant-DshHomeAccess -Path $DshHome
+}
 $HomeMarker = Join-Path $DshHome ".deepseek-harness-home"
 $HomeMarkerCreated = -not (Test-Path -LiteralPath $HomeMarker)
 $PreviousStateBytes = if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
@@ -66,9 +78,10 @@ $PreviousStateBytes = if (Test-Path -LiteralPath $StatePath -PathType Leaf) {
     $null
 }
 $Backup = $null
-$PreviousUserInstallHome = [Environment]::GetEnvironmentVariable("DSH_INSTALL_HOME", "User")
-$PreviousUserDshHome = [Environment]::GetEnvironmentVariable("DSH_HOME", "User")
-$PreviousUserPath = Get-UserPathValue
+$PreviousUserInstallHome = Get-TargetUserEnvironmentVariable -Name "DSH_INSTALL_HOME"
+$PreviousUserDshHome = Get-TargetUserEnvironmentVariable -Name "DSH_HOME"
+$PreviousUserPath = Get-TargetUserEnvironmentVariable -Name "Path"
+$PreviousUserPathKind = Get-TargetUserEnvironmentValueKind -Name "Path"
 
 try {
     if ($null -ne $ExistingState) {
@@ -160,12 +173,14 @@ exit /b %errorlevel%
         New-Item -ItemType Directory -Force -Path $StateDirectory | Out-Null
         Copy-Item -LiteralPath (Join-Path $BundleRoot "installers\common_windows.ps1") -Destination $StateDirectory -Force
         Copy-Item -LiteralPath (Join-Path $BundleRoot "installers\uninstall_windows.ps1") -Destination $StateDirectory -Force
-        [Environment]::SetEnvironmentVariable("DSH_INSTALL_HOME", $InstallHome, "User")
-        [Environment]::SetEnvironmentVariable("DSH_HOME", $DshHome, "User")
+        Copy-Item -LiteralPath (Join-Path $BundleRoot "uninstall.cmd") -Destination $StateDirectory -Force
+        Set-TargetUserEnvironmentVariable -Name "DSH_INSTALL_HOME" -Value $InstallHome
+        Set-TargetUserEnvironmentVariable -Name "DSH_HOME" -Value $DshHome
         if (-not $NoPath) { Add-UserPathEntry -Entry $BinHome }
+        $StateUninstallCmd = Escape-CmdLiteral (Join-Path $StateDirectory "uninstall.cmd")
         $UninstallShim = @"
 @echo off
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%LOCALAPPDATA%\DeepSeekHarness\uninstall_windows.ps1" %*
+call "$StateUninstallCmd" %*
 exit /b %errorlevel%
 "@
         Write-Utf8NoBom -Path (Join-Path $BinHome "dsh-uninstall.cmd") -Content $UninstallShim
@@ -200,9 +215,11 @@ exit /b %errorlevel%
         Remove-Item -LiteralPath $StatePath -Force -ErrorAction SilentlyContinue
     }
     if (-not $PortableMode) {
-        [Environment]::SetEnvironmentVariable("DSH_INSTALL_HOME", $PreviousUserInstallHome, "User")
-        [Environment]::SetEnvironmentVariable("DSH_HOME", $PreviousUserDshHome, "User")
-        if (-not $NoPath) { [Environment]::SetEnvironmentVariable("Path", $PreviousUserPath, "User") }
+        Set-TargetUserEnvironmentVariable -Name "DSH_INSTALL_HOME" -Value $PreviousUserInstallHome
+        Set-TargetUserEnvironmentVariable -Name "DSH_HOME" -Value $PreviousUserDshHome
+        if (-not $NoPath) {
+            Set-TargetUserEnvironmentVariable -Name "Path" -Value $PreviousUserPath -Kind $PreviousUserPathKind
+        }
     }
     if ($HomeMarkerCreated) {
         Remove-Item -LiteralPath $HomeMarker -Force -ErrorAction SilentlyContinue

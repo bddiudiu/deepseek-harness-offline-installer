@@ -38,11 +38,13 @@ run:
 install.cmd
 ```
 
-The default per-user runtime is `%LOCALAPPDATA%\Programs\DeepSeek Harness` and
-user data remains at the official default `%USERPROFILE%\.dsh`. No administrator
-rights are required. The installer adds only its `bin` directory to the current
-user `Path`, preserves existing Harness user data, validates `dsh --version`,
-and starts the Web UI at `http://127.0.0.1:3080`.
+The default runtime is `C:\Program Files\StarSoftComm\ZhanClaw\Deepseek`, and
+Harness data defaults to `C:\ProgramData\SSC\Deepseek`. The default install
+requires administrator rights. `install.cmd` requests UAC elevation, grants the
+local standard Users group modify access to the Harness data directory, and adds
+only its `bin` directory to the initiating user's `Path`. It validates
+`dsh --version` and starts the Web UI at `http://127.0.0.1:3080`. Repair or
+upgrade preserves locations recorded by an existing installation.
 
 Portable mode keeps the runtime, generated launchers, and `.dsh` data in the
 extracted directory and does not change environment variables or `Path`:
@@ -77,9 +79,13 @@ set "DSH_HOME=D:\Data\DeepSeek Harness"
 install-silent.cmd -StatusFile "D:\Logs\dsh-install.json" -LogFile "D:\Logs\dsh-install.log"
 ```
 
-`install-silent.cmd` is non-interactive, never pauses or opens a browser, and
-does not start Harness by default. Exit code `0` means success. Use `-NoPath`
-to leave the user `Path` unchanged, `-Portable` for portable mode,
+`install-silent.cmd` is non-interactive, never pauses or opens a browser, never
+shows a UAC prompt, and does not start Harness by default. Invoke it from an already
+elevated CMD, PowerShell, or deployment system when using the default locations;
+insufficient privileges produce a failed status and non-zero exit code. Custom
+locations that are both writable by the current user do not require elevation.
+Exit code `0` means success. Use `-NoPath` to leave the user `Path` unchanged,
+`-Portable` for portable mode,
 `-StatusFile <path>` for atomic machine-readable status JSON, and
 `-LogFile <path>` for the complete install log. If only `-StatusFile` is set,
 the log uses the same base name with a `.log` extension. To start the service

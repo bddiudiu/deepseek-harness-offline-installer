@@ -36,12 +36,13 @@ install.cmd
 
 默认安装位置：
 
-- 运行时：`%LOCALAPPDATA%\Programs\DeepSeek Harness`
-- 用户数据：`%USERPROFILE%\.dsh`（与官方默认一致）
+- 运行时：`C:\Program Files\StarSoftComm\ZhanClaw\Deepseek`
+- Harness 数据：`C:\ProgramData\SSC\Deepseek`
 
-这是当前用户级安装，不要求管理员权限。安装器只把自己的 `bin` 目录加入当前用户
-`Path`，不会覆盖原有 Harness 用户数据；安装完成会校验 `dsh --version`，并启动
-`http://127.0.0.1:3080`。
+默认安装需要管理员权限。直接运行 `install.cmd` 时会请求 UAC 提权；安装器把运行时写入
+`Program Files`，为本机标准 Users 组授予 Harness 数据目录的修改权限，并且只把自己的
+`bin` 目录加入发起安装用户的 `Path`。安装完成会校验 `dsh --version`，并启动
+`http://127.0.0.1:3080`。修复或升级已有安装时会继续使用安装状态中记录的原目录。
 
 便携模式不会修改用户环境变量或 `Path`，运行时、启动器和 `.dsh` 数据都留在解压目录：
 
@@ -59,7 +60,7 @@ repair.cmd
 uninstall.cmd
 ```
 
-普通卸载只删除安装器运行时，保留 `.dsh` 中的配置、凭据、会话和日志。只有明确需要清除
+普通卸载只删除安装器运行时，保留 `DSH_HOME` 中的配置、凭据、会话和日志。只有明确需要清除
 用户数据时才运行：
 
 ```cmd
@@ -86,8 +87,10 @@ set "DSH_HOME=D:\Data\DeepSeek Harness"
 install-silent.cmd -StatusFile "D:\Logs\dsh-install.json" -LogFile "D:\Logs\dsh-install.log"
 ```
 
-`install-silent.cmd` 不要求输入、不暂停、不打开浏览器，并且默认不启动 Harness。返回码为
-`0` 表示安装成功，非 `0` 表示失败。可选参数：
+`install-silent.cmd` 不要求输入、不暂停、不打开浏览器、不弹出 UAC，并且默认不启动
+Harness。使用上述默认目录时，必须从已提升为管理员的 CMD、PowerShell 或部署系统中调用；
+权限不足会写入失败状态并返回非 `0`。若两个自定义目录都可由当前用户写入，则不要求提升。
+返回码为 `0` 表示安装成功，非 `0` 表示失败。可选参数：
 
 - `-NoPath`：不修改当前用户 `Path`；
 - `-Portable`：启用便携模式；
