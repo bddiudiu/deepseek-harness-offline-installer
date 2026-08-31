@@ -52,8 +52,8 @@ jobs:
           $port = Get-Random -Minimum 39000 -Maximum 49000
           & "$bundle/launch.cmd" -NoOpen -Port $port
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port" -TimeoutSec 5
-          if ($response.StatusCode -lt 200 -or $response.StatusCode -ge 500) { exit 1 }
+          . "$bundle/installers/common_windows.ps1"
+          if (-not (Test-DshHttpReady -Port $port -TimeoutSeconds 5)) { exit 1 }
           & "$bundle/shutdown.cmd"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bundle/uninstall.cmd" -RemoveHome -NoPause

@@ -188,6 +188,28 @@ function Get-DshPidPath {
     return (Join-Path $DshHome "run\dsh-web.pid.json")
 }
 
+function Test-DshHttpReady {
+    param(
+        [Parameter(Mandatory = $true)][ValidateRange(1, 65535)][int]$Port,
+        [int]$TimeoutSeconds = 2
+    )
+    $Client = $null
+    $Response = $null
+    try {
+        Add-Type -AssemblyName System.Net.Http -ErrorAction Stop
+        $Client = New-Object System.Net.Http.HttpClient
+        $Client.Timeout = [TimeSpan]::FromSeconds($TimeoutSeconds)
+        $Response = $Client.GetAsync("http://127.0.0.1:$Port").GetAwaiter().GetResult()
+        $StatusCode = [int]$Response.StatusCode
+        return ($StatusCode -ge 200 -and $StatusCode -lt 500)
+    } catch {
+        return $false
+    } finally {
+        if ($null -ne $Response) { $Response.Dispose() }
+        if ($null -ne $Client) { $Client.Dispose() }
+    }
+}
+
 function Stop-DshWebServer {
     param([Parameter(Mandatory = $true)][object]$State)
     $PidPath = Get-DshPidPath -DshHome ([string]$State.dsh_home)

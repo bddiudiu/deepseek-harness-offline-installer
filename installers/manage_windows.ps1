@@ -41,14 +41,11 @@ if (Test-Path -LiteralPath $PidPath -PathType Leaf) {
                     [int]::TryParse([string]$PidState.port, [ref]$ParsedPort) -and
                     $ParsedPort -ge 1 -and $ParsedPort -le 65535
                 ) { $ParsedPort } else { $Port }
-                try {
-                    $Response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$RecordedPort" -TimeoutSec 2
-                    if ($Response.StatusCode -ge 200 -and $Response.StatusCode -lt 500) {
-                        if (-not $NoOpen) { Start-Process "http://127.0.0.1:$RecordedPort" }
-                        Write-Host "DeepSeek Harness is already running at http://127.0.0.1:$RecordedPort"
-                        exit 0
-                    }
-                } catch {}
+                if (Test-DshHttpReady -Port $RecordedPort) {
+                    if (-not $NoOpen) { Start-Process "http://127.0.0.1:$RecordedPort" }
+                    Write-Host "DeepSeek Harness is already running at http://127.0.0.1:$RecordedPort"
+                    exit 0
+                }
                 throw "The recorded DeepSeek Harness process exists but is not ready on port $RecordedPort."
             }
         }
@@ -83,16 +80,13 @@ $Ready = $false
 for ($Attempt = 0; $Attempt -lt 60; $Attempt++) {
     Start-Sleep -Milliseconds 500
     if ($Process.HasExited) { break }
-    try {
-        $Response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port" -TimeoutSec 2
-        if ($Response.StatusCode -ge 200 -and $Response.StatusCode -lt 500) { $Ready = $true; break }
-    } catch {}
+    if (Test-DshHttpReady -Port $Port) { $Ready = $true; break }
 }
 if (-not $Ready) {
     if ($Process.HasExited) {
         Remove-Item -LiteralPath $PidPath -Force -ErrorAction SilentlyContinue
         throw "DeepSeek Harness exited during startup. See $StderrLog"
     }
-    Write-Warning "Server is still starting. Check $StdoutLog and $StderrLog if the page does not load."
+    throw "Server did not become HTTP-ready in time. Check $StdoutLog and $StderrLog."
 }
 Write-Host "DeepSeek Harness Web UI: http://127.0.0.1:$Port"
