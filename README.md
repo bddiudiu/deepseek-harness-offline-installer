@@ -140,6 +140,18 @@ Supported targets are `win-x64`, `linux-x64`, `mac-x64`, and `mac-arm64`.
 GitHub Actions currently builds Windows x64 as the primary release artifact;
 the other targets use the same native-runner build contract.
 
+Manually running the `Build DeepSeek Harness Offline Installer` workflow creates
+a `v<DeepSeek Harness version>-<Actions run number>` GitHub Release with the ZIP
+and SHA-256 sidecar. It then uploads those files under
+`${ALIYUN_OSS_PREFIX:-deepseek-harness}/<version>-<run number>/` and refreshes
+`${ALIYUN_OSS_PREFIX:-deepseek-harness}/latest.json` with the public Windows ZIP
+and checksum URLs.
+
+OSS publishing requires the repository secrets `ALIYUN_OSS_BUCKET`,
+`ALIYUN_OSS_ENDPOINT`, `ALIYUN_OSS_ACCESS_KEY_ID`,
+`ALIYUN_OSS_ACCESS_KEY_SECRET`, and `ALIYUN_OSS_PUBLIC_BASE_URL`. The optional
+repository variable `ALIYUN_OSS_PREFIX` overrides the default prefix.
+
 To intentionally update upstream versions:
 
 1. Review the new DeepSeek Harness release, safety notice, license, Node engine,

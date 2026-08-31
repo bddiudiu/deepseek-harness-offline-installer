@@ -149,6 +149,18 @@ python3 packaging/build_bundle.py \
 支持 `win-x64`、`linux-x64`、`mac-x64`、`mac-arm64`。当前 GitHub Actions 首先发布
 Windows x64；其余目标共用同一套原生 runner 构建约束。
 
+手动运行 `Build DeepSeek Harness Offline Installer` workflow 会在构建和烟测通过后自动：
+
+1. 创建 `v<DeepSeek Harness 版本>-<Actions 运行编号>` GitHub Release，并附加 ZIP 与 SHA-256；
+2. 上传同一组文件到
+   `${ALIYUN_OSS_PREFIX:-deepseek-harness}/<版本>-<运行编号>/`；
+3. 更新 `${ALIYUN_OSS_PREFIX:-deepseek-harness}/latest.json`，其中包含最新 Windows ZIP 和
+   SHA-256 的公网地址。
+
+OSS 发布需要仓库 Secrets：`ALIYUN_OSS_BUCKET`、`ALIYUN_OSS_ENDPOINT`、
+`ALIYUN_OSS_ACCESS_KEY_ID`、`ALIYUN_OSS_ACCESS_KEY_SECRET`、
+`ALIYUN_OSS_PUBLIC_BASE_URL`。可选仓库变量 `ALIYUN_OSS_PREFIX` 用于覆盖默认前缀。
+
 升级上游版本时必须一起复核 Harness release、安全说明、许可证、Node 引擎、原生依赖和
 迁移说明，然后同步修改 `packaging/manifest.py` 与
 `runtime-package/package.json`，再运行：

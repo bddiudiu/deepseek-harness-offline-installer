@@ -2,32 +2,39 @@ name: Build DeepSeek Harness Offline Installer
 
 on:
   workflow_dispatch:
-  push:
-    tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  windows:
+  build:
+    name: Build win-x64
     runs-on: windows-2025
     env:
       DSH_NO_PAUSE: '1'
       DSH_TELEMETRY_DISABLED: '1'
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
         with:
           node-version: '24.20.0'
           cache: npm
           cache-dependency-path: runtime-package/package-lock.json
+
       - name: Build Windows x64 bundle
         run: python packaging/build_bundle.py --platform win-x64 --output dist
+
       - name: Verify archive structure
         run: python scripts/verify_archive.py dist/deepseek-harness-offline-installer-win-x64.zip
+
       - name: Smoke default and portable installs
         shell: pwsh
         run: |
@@ -74,21 +81,311 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$bundle/uninstall.cmd" -RemoveHome -NoPause
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v7
+
+      - name: Write release metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          python - <<'PY'
+          from pathlib import Path
+          from packaging.manifest import DSH_UPSTREAM_REF, DSH_VERSION
+
+          Path("build/deepseek-harness-version.txt").write_text(f"{DSH_VERSION}\n", encoding="utf-8")
+          Path("build/deepseek-harness-upstream-ref.txt").write_text(
+              f"{DSH_UPSTREAM_REF}\n", encoding="utf-8"
+          )
+          PY
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v7
         with:
           name: deepseek-harness-offline-installer-win-x64
           path: |
             dist/deepseek-harness-offline-installer-win-x64.zip
             dist/deepseek-harness-offline-installer-win-x64.zip.sha256
           if-no-files-found: error
-      - name: Publish tagged release
-        if: startsWith(github.ref, 'refs/tags/')
+
+      - name: Upload DeepSeek Harness version
+        uses: actions/upload-artifact@v7
+        with:
+          name: deepseek-harness-version-win-x64
+          path: build/deepseek-harness-version.txt
+          if-no-files-found: error
+
+      - name: Upload DeepSeek Harness upstream ref
+        uses: actions/upload-artifact@v7
+        with:
+          name: deepseek-harness-upstream-ref-win-x64
+          path: build/deepseek-harness-upstream-ref.txt
+          if-no-files-found: error
+
+  release:
+    name: Create release
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout release history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download installer artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: deepseek-harness-offline-installer-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Download version artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: deepseek-harness-version-*
+          path: versions
+
+      - name: Download upstream ref artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: deepseek-harness-upstream-ref-*
+          path: upstream-refs
+
+      - name: Prepare release metadata
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(find versions -name deepseek-harness-version.txt -print -quit | xargs cat | tr -d '[:space:]')"
+          if [ -z "$version" ]; then
+            echo "DeepSeek Harness version is empty" >&2
+            exit 1
+          fi
+          upstream_ref="$(find upstream-refs -name deepseek-harness-upstream-ref.txt -print -quit | xargs cat | tr -d '[:space:]')"
+          if [ -z "$upstream_ref" ]; then
+            echo "DeepSeek Harness upstream ref is empty" >&2
+            exit 1
+          fi
+          tag="v${version}-${GITHUB_RUN_NUMBER}"
+          previous_tag="$(git tag --list 'v*' --sort=-creatordate | head -n 1 || true)"
+          if [ -n "$previous_tag" ]; then
+            changes="$(git log --pretty=format:'- %s (%h)' "${previous_tag}..HEAD")"
+          else
+            changes="$(git log --pretty=format:'- %s (%h)' -n 20)"
+          fi
+          if [ -z "$changes" ]; then
+            changes="- No repository changes detected for this build."
+          fi
+          {
+            echo "deepseek_harness_version=$version"
+            echo "deepseek_harness_upstream_ref=$upstream_ref"
+            echo "tag=$tag"
+            echo "changes<<EOF"
+            echo "$changes"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: DeepSeek Harness ${{ steps.release.outputs.deepseek_harness_version }} build ${{ github.run_number }}
+          body: |
+            DeepSeek Harness version: ${{ steps.release.outputs.deepseek_harness_version }}
+            DeepSeek Harness upstream ref: ${{ steps.release.outputs.deepseek_harness_upstream_ref }}
+            GitHub Actions run: ${{ github.run_number }}
+
+            Changes in this build:
+            ${{ steps.release.outputs.changes }}
+          files: release-assets/*
+
+  upload-oss:
+    name: Upload to OSS
+    runs-on: ubuntu-latest
+    needs: [build, release]
+    env:
+      ALIYUN_OSS_BUCKET: ${{ secrets.ALIYUN_OSS_BUCKET }}
+      ALIYUN_OSS_ENDPOINT: ${{ secrets.ALIYUN_OSS_ENDPOINT }}
+      ALIYUN_OSS_ACCESS_KEY_ID: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_ID }}
+      ALIYUN_OSS_ACCESS_KEY_SECRET: ${{ secrets.ALIYUN_OSS_ACCESS_KEY_SECRET }}
+      ALIYUN_OSS_PUBLIC_BASE_URL: ${{ secrets.ALIYUN_OSS_PUBLIC_BASE_URL }}
+      ALIYUN_OSS_PREFIX: ${{ vars.ALIYUN_OSS_PREFIX || 'deepseek-harness' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+
+      - name: Download installer artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: deepseek-harness-offline-installer-*
+          path: upload
+          merge-multiple: true
+
+      - name: Download version artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: deepseek-harness-version-*
+          path: versions
+
+      - name: Download upstream ref artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: deepseek-harness-upstream-ref-*
+          path: upstream-refs
+
+      - name: Prepare OSS metadata
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(find versions -name deepseek-harness-version.txt -print -quit | xargs cat | tr -d '[:space:]')"
+          if [ -z "$version" ]; then
+            echo "DeepSeek Harness version is empty" >&2
+            exit 1
+          fi
+          upstream_ref="$(find upstream-refs -name deepseek-harness-upstream-ref.txt -print -quit | xargs cat | tr -d '[:space:]')"
+          if [ -z "$upstream_ref" ]; then
+            echo "DeepSeek Harness upstream ref is empty" >&2
+            exit 1
+          fi
+          prefix="$(python - <<'PY'
+          import os
+
+          value = os.environ.get("ALIYUN_OSS_PREFIX", "deepseek-harness").strip().strip("/")
+          parts = value.split("/")
+          if not value or any(part in {"", ".", ".."} for part in parts):
+              raise SystemExit("ALIYUN_OSS_PREFIX must be a non-empty relative object prefix")
+          if any(any(ord(character) < 32 for character in part) for part in parts):
+              raise SystemExit("ALIYUN_OSS_PREFIX contains a control character")
+          print(value)
+          PY
+          )"
+          build_version="${version}-${GITHUB_RUN_NUMBER}"
+          path_prefix="${prefix}/${build_version}"
+          {
+            echo "deepseek_harness_version=$version"
+            echo "deepseek_harness_upstream_ref=$upstream_ref"
+            echo "build_version=$build_version"
+            echo "prefix=$prefix"
+            echo "path_prefix=$path_prefix"
+            echo "release_tag=v${build_version}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Generate latest.json
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: >-
-          gh release create "${GITHUB_REF_NAME}"
-          dist/deepseek-harness-offline-installer-win-x64.zip
-          dist/deepseek-harness-offline-installer-win-x64.zip.sha256
-          --verify-tag
-          --generate-notes
+          OSS_BUILD_VERSION: ${{ steps.meta.outputs.build_version }}
+          OSS_PATH_PREFIX: ${{ steps.meta.outputs.path_prefix }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          UPSTREAM_REF: ${{ steps.meta.outputs.deepseek_harness_upstream_ref }}
+        run: |
+          set -euo pipefail
+          python <<'PY'
+          import json
+          import os
+          from datetime import datetime, timezone
+          from pathlib import Path
+          from urllib.parse import urlsplit
+
+          public_base_url = os.environ.get("ALIYUN_OSS_PUBLIC_BASE_URL", "").strip().rstrip("/")
+          parsed = urlsplit(public_base_url)
+          if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+              raise SystemExit("ALIYUN_OSS_PUBLIC_BASE_URL must be an absolute HTTP(S) URL")
+          if parsed.username or parsed.password:
+              raise SystemExit("ALIYUN_OSS_PUBLIC_BASE_URL must not contain credentials")
+
+          zip_path = Path("upload/deepseek-harness-offline-installer-win-x64.zip")
+          sha_path = zip_path.with_name(f"{zip_path.name}.sha256")
+          if not zip_path.is_file():
+              raise SystemExit("Windows zip not found in upload/")
+          if not sha_path.is_file():
+              raise SystemExit("Windows zip checksum not found in upload/")
+
+          path_prefix = os.environ["OSS_PATH_PREFIX"]
+          payload = {
+              "schema_version": 1,
+              "date": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+              "upstream_tag": os.environ["UPSTREAM_REF"],
+              "release_tag": os.environ["RELEASE_TAG"],
+              "editions": {
+                  "en": {
+                      "version": os.environ["OSS_BUILD_VERSION"],
+                      "base_url": f"{public_base_url}/{path_prefix}/{zip_path.name}",
+                      "sha256_url": f"{public_base_url}/{path_prefix}/{sha_path.name}",
+                  }
+              },
+          }
+          Path("upload/latest.json").write_text(
+              json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+              encoding="utf-8",
+          )
+          PY
+
+      - name: Install OSS SDK
+        run: python -m pip install oss2
+
+      - name: Upload files to OSS
+        shell: bash
+        env:
+          OSS_PATH_PREFIX: ${{ steps.meta.outputs.path_prefix }}
+          OSS_PREFIX: ${{ steps.meta.outputs.prefix }}
+        run: |
+          set -euo pipefail
+          python <<'PY'
+          import os
+          from pathlib import Path
+
+          import oss2
+
+          required = [
+              "ALIYUN_OSS_BUCKET",
+              "ALIYUN_OSS_ENDPOINT",
+              "ALIYUN_OSS_ACCESS_KEY_ID",
+              "ALIYUN_OSS_ACCESS_KEY_SECRET",
+          ]
+          missing = [name for name in required if not os.environ.get(name)]
+          if missing:
+              raise SystemExit(f"Missing OSS environment variables: {', '.join(missing)}")
+
+          endpoint = os.environ["ALIYUN_OSS_ENDPOINT"].strip()
+          if "://" not in endpoint:
+              endpoint = f"https://{endpoint}"
+
+          prefix = os.environ["OSS_PREFIX"]
+          path_prefix = os.environ["OSS_PATH_PREFIX"]
+
+          auth = oss2.Auth(
+              os.environ["ALIYUN_OSS_ACCESS_KEY_ID"],
+              os.environ["ALIYUN_OSS_ACCESS_KEY_SECRET"],
+          )
+          bucket = oss2.Bucket(auth, endpoint, os.environ["ALIYUN_OSS_BUCKET"])
+
+          for path in sorted(Path("upload").iterdir()):
+              if not path.is_file() or path.name == "latest.json":
+                  continue
+              object_key = f"{path_prefix}/{path.name}"
+              print(f"Uploading {path.name} -> oss://{os.environ['ALIYUN_OSS_BUCKET']}/{object_key}")
+              result = bucket.put_object_from_file(object_key, str(path))
+              status = getattr(result, "status", None)
+              if not (status and 200 <= status < 300):
+                  raise SystemExit(f"Upload failed for {path.name} (status={status})")
+
+          latest_key = f"{prefix}/latest.json"
+          print(f"Uploading latest.json -> oss://{os.environ['ALIYUN_OSS_BUCKET']}/{latest_key}")
+          result = bucket.put_object_from_file(
+              latest_key,
+              "upload/latest.json",
+              headers={"Content-Type": "application/json"},
+          )
+          status = getattr(result, "status", None)
+          if not (status and 200 <= status < 300):
+              raise SystemExit(f"Upload failed for latest.json (status={status})")
+
+          print("OSS upload complete")
+          PY
