@@ -1,0 +1,78 @@
+name: Build DeepSeek Harness Offline Installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    env:
+      DSH_NO_PAUSE: '1'
+      DSH_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.20.0'
+          cache: npm
+          cache-dependency-path: runtime-package/package-lock.json
+      - name: Build Windows x64 bundle
+        run: python packaging/build_bundle.py --platform win-x64 --output dist
+      - name: Verify archive structure
+        run: python scripts/verify_archive.py dist/deepseek-harness-offline-installer-win-x64.zip
+      - name: Smoke default and portable installs
+        shell: pwsh
+        run: |
+          Expand-Archive dist/deepseek-harness-offline-installer-win-x64.zip -DestinationPath build/smoke
+          $bundle = Resolve-Path build/smoke/deepseek-harness-offline-installer-win-x64
+
+          $env:DSH_INSTALL_HOME = Join-Path $env:RUNNER_TEMP "dsh-normal-runtime"
+          $env:DSH_HOME = Join-Path $env:RUNNER_TEMP "dsh-normal-home"
+          & "$bundle/install.cmd" -NoStart -NoPath -NoPause
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bundle/verify.cmd"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bundle/uninstall.cmd" -RemoveHome -NoPause
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item Env:DSH_INSTALL_HOME
+          Remove-Item Env:DSH_HOME
+
+          & "$bundle/install.cmd" -Portable -NoStart -NoPause
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bundle/verify.cmd"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $port = Get-Random -Minimum 39000 -Maximum 49000
+          & "$bundle/launch.cmd" -NoOpen -Port $port
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port" -TimeoutSec 5
+          if ($response.StatusCode -lt 200 -or $response.StatusCode -ge 500) { exit 1 }
+          & "$bundle/shutdown.cmd"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bundle/uninstall.cmd" -RemoveHome -NoPause
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deepseek-harness-offline-installer-win-x64
+          path: |
+            dist/deepseek-harness-offline-installer-win-x64.zip
+            dist/deepseek-harness-offline-installer-win-x64.zip.sha256
+          if-no-files-found: error
+      - name: Publish tagged release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "${GITHUB_REF_NAME}"
+          dist/deepseek-harness-offline-installer-win-x64.zip
+          dist/deepseek-harness-offline-installer-win-x64.zip.sha256
+          --verify-tag
+          --generate-notes

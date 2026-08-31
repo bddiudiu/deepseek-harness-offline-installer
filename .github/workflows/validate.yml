@@ -1,0 +1,46 @@
+name: Validate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python syntax and tests
+        run: |
+          python -m compileall -q packaging scripts tests
+          python -m unittest discover -s tests -v
+      - name: Shell syntax
+        run: bash -n install.sh launch.sh shutdown.sh repair.sh uninstall.sh verify.sh installers/*.sh scripts/*.sh
+      - name: Reject whitespace errors
+        run: git diff --check
+
+  powershell:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse PowerShell sources
+        shell: pwsh
+        run: |
+          $failed = $false
+          Get-ChildItem -Recurse -Filter *.ps1 | ForEach-Object {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {
+              $failed = $true
+              Write-Error ("{0}: {1}" -f $_.FullName, ($errors | Out-String))
+            }
+          }
+          if ($failed) { exit 1 }

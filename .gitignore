@@ -1,0 +1,10 @@
+/.DS_Store
+/.idea/
+/.vscode/
+/build/
+/dist/
+/runtime-package/node_modules/
+__pycache__/
+*.py[cod]
+*.log
+*.tmp

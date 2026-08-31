@@ -1,0 +1,247 @@
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Version Latest
+
+function Test-TruthyValue {
+    param([AllowNull()][string]$Value)
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $false }
+    return @("1", "true", "yes", "on") -contains $Value.Trim().ToLowerInvariant()
+}
+
+function Get-BundleRoot {
+    return (Split-Path -Parent $PSScriptRoot)
+}
+
+function Get-InstallerStateDirectory {
+    if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        throw "LOCALAPPDATA is not available."
+    }
+    return (Join-Path $env:LOCALAPPDATA "DeepSeekHarness")
+}
+
+function Get-GlobalInstallerStatePath {
+    return (Join-Path (Get-InstallerStateDirectory) "installer-state.json")
+}
+
+function Get-PortableInstallerStatePath {
+    param([string]$BundleRoot = (Get-BundleRoot))
+    return (Join-Path $BundleRoot ".dsh-installer-state.json")
+}
+
+function Read-InstallerState {
+    param([string]$BundleRoot = (Get-BundleRoot))
+    $PortableState = Get-PortableInstallerStatePath -BundleRoot $BundleRoot
+    $Candidates = if (Test-TruthyValue $env:DSH_PORTABLE_MODE) {
+        @($PortableState)
+    } else {
+        @($PortableState, (Get-GlobalInstallerStatePath))
+    }
+    foreach ($Candidate in $Candidates) {
+        if (Test-Path -LiteralPath $Candidate -PathType Leaf) {
+            $State = Get-Content -LiteralPath $Candidate -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ([string]::IsNullOrWhiteSpace([string]$State.install_home)) {
+                throw "Installer state is missing install_home: $Candidate"
+            }
+            $State | Add-Member -NotePropertyName state_path -NotePropertyValue $Candidate -Force
+            return $State
+        }
+    }
+    throw "DeepSeek Harness is not installed. Run install.cmd first."
+}
+
+function Write-Utf8NoBom {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Content
+    )
+    $Parent = Split-Path -Parent $Path
+    if ($Parent) { New-Item -ItemType Directory -Force -Path $Parent | Out-Null }
+    $Encoding = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($Path, $Content, $Encoding)
+}
+
+function Write-InstallerState {
+    param(
+        [Parameter(Mandatory = $true)][System.Collections.IDictionary]$State,
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+    Write-Utf8NoBom -Path $Path -Content (($State | ConvertTo-Json -Depth 6) + "`n")
+}
+
+function Resolve-DshHome {
+    if (-not [string]::IsNullOrWhiteSpace($env:DSH_HOME)) {
+        return [System.IO.Path]::GetFullPath($env:DSH_HOME)
+    }
+    $UserHome = [Environment]::GetFolderPath("UserProfile")
+    if ([string]::IsNullOrWhiteSpace($UserHome)) { throw "Unable to resolve the current user profile." }
+    return (Join-Path $UserHome ".dsh")
+}
+
+function Write-DshHomeMarker {
+    param([Parameter(Mandatory = $true)][string]$DshHome)
+    $Marker = Join-Path $DshHome ".deepseek-harness-home"
+    if (Test-Path -LiteralPath $Marker) {
+        if (-not (Test-Path -LiteralPath $Marker -PathType Leaf)) {
+            throw "Refusing an invalid DSH_HOME marker: $Marker"
+        }
+        $Existing = (Get-Content -LiteralPath $Marker -Raw -Encoding UTF8).Trim()
+        if ($Existing -ne "deepseek-harness-offline-installer:1") {
+            throw "Refusing to overwrite an unknown DSH_HOME marker: $Marker"
+        }
+        return
+    }
+    Write-Utf8NoBom -Path $Marker -Content "deepseek-harness-offline-installer:1`n"
+}
+
+function Assert-SafeDshHomePath {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $Full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $UserProfile = [System.IO.Path]::GetFullPath([Environment]::GetFolderPath("UserProfile")).TrimEnd('\')
+    $Forbidden = @(
+        [System.IO.Path]::GetPathRoot($Full),
+        $UserProfile,
+        $env:LOCALAPPDATA,
+        $env:APPDATA,
+        $env:ProgramData,
+        $env:ProgramFiles,
+        ${env:ProgramFiles(x86)},
+        $env:WINDIR,
+        [System.IO.Path]::GetTempPath()
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object {
+        [System.IO.Path]::GetFullPath($_).TrimEnd('\')
+    }
+    if ($Forbidden | Where-Object { $Full.Equals($_, [StringComparison]::OrdinalIgnoreCase) }) {
+        throw "Refusing broad DSH_HOME path: $Full"
+    }
+    if ($UserProfile.StartsWith("$Full\", [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing an ancestor of the user profile as DSH_HOME: $Full"
+    }
+    if ($Full.Length -lt 12) { throw "DSH_HOME is unexpectedly broad: $Full" }
+    return $Full
+}
+
+function Assert-RemovableDshHome {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $Full = Assert-SafeDshHomePath -Path $Path
+    $Marker = Join-Path $Full ".deepseek-harness-home"
+    if (-not (Test-Path -LiteralPath $Marker -PathType Leaf)) {
+        throw "Refusing to remove an unmarked DSH_HOME: $Full"
+    }
+    $MarkerValue = (Get-Content -LiteralPath $Marker -Raw -Encoding UTF8).Trim()
+    if ($MarkerValue -ne "deepseek-harness-offline-installer:1") {
+        throw "Refusing to remove DSH_HOME with an invalid marker: $Full"
+    }
+    return $Full
+}
+
+function Assert-SafeProductPath {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $Full = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $Forbidden = @(
+        [System.IO.Path]::GetPathRoot($Full),
+        [Environment]::GetFolderPath("UserProfile"),
+        $env:LOCALAPPDATA,
+        $env:APPDATA,
+        $env:ProgramFiles,
+        ${env:ProgramFiles(x86)}
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object {
+        [System.IO.Path]::GetFullPath($_).TrimEnd('\')
+    }
+    if ($Forbidden -contains $Full) {
+        throw "Refusing to use a broad system or user directory as the install root: $Full"
+    }
+    if ($Full.Length -lt 12) { throw "Install root is unexpectedly broad: $Full" }
+    return $Full
+}
+
+function Get-DshEntrypoints {
+    param([Parameter(Mandatory = $true)][string]$InstallHome)
+    $Node = Join-Path $InstallHome "runtime\node\node.exe"
+    $Dsh = Join-Path $InstallHome "runtime\app\node_modules\@deepseek-ai\dsh\lib\bin.js"
+    $PnpmBin = Join-Path $InstallHome "runtime\app\node_modules\.bin"
+    return [ordered]@{ Node = $Node; Dsh = $Dsh; PnpmBin = $PnpmBin }
+}
+
+function Assert-DshRuntime {
+    param([Parameter(Mandatory = $true)][string]$InstallHome)
+    $Entrypoints = Get-DshEntrypoints -InstallHome $InstallHome
+    foreach ($Path in @($Entrypoints.Node, $Entrypoints.Dsh, (Join-Path $InstallHome "manifest.json"))) {
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+            throw "Installed runtime file is missing: $Path"
+        }
+    }
+    return $Entrypoints
+}
+
+function Set-DshProcessEnvironment {
+    param(
+        [Parameter(Mandatory = $true)][string]$InstallHome,
+        [Parameter(Mandatory = $true)][string]$DshHome
+    )
+    $Entrypoints = Get-DshEntrypoints -InstallHome $InstallHome
+    $env:DSH_HOME = $DshHome
+    $env:DSH_INSTALL_HOME = $InstallHome
+    $env:PATH = "$($Entrypoints.PnpmBin);$(Join-Path $InstallHome 'runtime\node');$env:PATH"
+}
+
+function Get-DshPidPath {
+    param([Parameter(Mandatory = $true)][string]$DshHome)
+    return (Join-Path $DshHome "run\dsh-web.pid.json")
+}
+
+function Stop-DshWebServer {
+    param([Parameter(Mandatory = $true)][object]$State)
+    $PidPath = Get-DshPidPath -DshHome ([string]$State.dsh_home)
+    if (-not (Test-Path -LiteralPath $PidPath -PathType Leaf)) { return $false }
+    $ProcessId = $null
+    try {
+        $PidState = Get-Content -LiteralPath $PidPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $ProcessId = [int]$PidState.pid
+        $Process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+        if ($null -eq $Process) {
+            Remove-Item -LiteralPath $PidPath -Force -ErrorAction SilentlyContinue
+            return $false
+        }
+        $ExpectedNode = [System.IO.Path]::GetFullPath((Get-DshEntrypoints -InstallHome ([string]$State.install_home)).Node)
+        $ActualNode = $null
+        try { $ActualNode = [System.IO.Path]::GetFullPath($Process.Path) } catch { $ActualNode = $null }
+        if ($null -eq $ActualNode -or -not $ActualNode.Equals($ExpectedNode, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "PID file points to a process that is not this installation's Node runtime; refusing to stop PID $ProcessId."
+        }
+        Stop-Process -Id $ProcessId -Force
+        $Process.WaitForExit(10000) | Out-Null
+        Remove-Item -LiteralPath $PidPath -Force -ErrorAction SilentlyContinue
+        return $true
+    } catch {
+        if ($_.Exception.Message -like "*not this installation's Node runtime*") { throw }
+        throw "Failed to stop DeepSeek Harness PID $ProcessId; PID state was preserved. $($_.Exception.Message)"
+    }
+}
+
+function Get-UserPathValue {
+    $Value = [Environment]::GetEnvironmentVariable("Path", "User")
+    if ($null -eq $Value) { return "" }
+    return $Value
+}
+
+function Add-UserPathEntry {
+    param([Parameter(Mandatory = $true)][string]$Entry)
+    $Current = Get-UserPathValue
+    $Parts = @($Current -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if (-not ($Parts | Where-Object { $_.TrimEnd('\').Equals($Entry.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) })) {
+        [Environment]::SetEnvironmentVariable("Path", (($Parts + $Entry) -join ';'), "User")
+    }
+}
+
+function Remove-UserPathEntry {
+    param([Parameter(Mandatory = $true)][string]$Entry)
+    $Parts = @(Get-UserPathValue -split ';' | Where-Object {
+        -not [string]::IsNullOrWhiteSpace($_) -and
+        -not $_.TrimEnd('\').Equals($Entry.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)
+    })
+    [Environment]::SetEnvironmentVariable("Path", ($Parts -join ';'), "User")
+}
+
+function Escape-CmdLiteral {
+    param([Parameter(Mandatory = $true)][string]$Value)
+    return $Value.Replace("%", "%%")
+}
