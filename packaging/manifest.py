@@ -8,16 +8,16 @@ from dataclasses import dataclass
 
 
 PROJECT_VERSION = "0.1.0"
-DSH_VERSION = "0.1.2-alpha.2"
+DSH_VERSION = "0.1.5-rc.2"
 DSH_UPSTREAM_REF = f"dsh-v{DSH_VERSION}"
-DSH_UPSTREAM_COMMIT = "0a53fb55bea101816fa226bb964ae2bed71c343b"
-SOURCE_DATE_EPOCH = 1788097073
+DSH_UPSTREAM_COMMIT = "fb2c4b9e698e30edb738bca4cf0618587db7d203"
+SOURCE_DATE_EPOCH = 1789048219
 NODE_VERSION = "24.20.0"
 PNPM_VERSION = "11.7.0"
 ALLOWED_INSTALL_SCRIPTS = {
-    "@deepseek-ai/dsh-subprocess-local@0.1.2-alpha.2": True,
+    "@deepseek-ai/dsh-subprocess-local@0.1.5-rc.2": True,
     "@google/genai@1.52.0": True,
-    "koffi@3.1.6": True,
+    "koffi@3.2.1": True,
     "node-pty@1.2.0-beta.15": True,
     "protobufjs@7.6.6": True,
 }

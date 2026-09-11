@@ -11,9 +11,9 @@ npm、GitHub。
 本安装器项目与 DeepSeek AI 独立。DeepSeek Harness 目前仍是 developer preview，官方
 明确提示可能发生不兼容变更。本版本固定为：
 
-- `@deepseek-ai/dsh@0.1.2-alpha.2`
-- 上游标签 `dsh-v0.1.2-alpha.2`
-- 上游提交 `0a53fb55bea101816fa226bb964ae2bed71c343b`
+- `@deepseek-ai/dsh@0.1.5-rc.2`
+- 上游标签 `dsh-v0.1.5-rc.2`
+- 上游提交 `fb2c4b9e698e30edb738bca4cf0618587db7d203`
 - Node.js `24.20.0`
 - pnpm `11.7.0`
 

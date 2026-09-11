@@ -34,7 +34,7 @@ DSH_STATE_INSTALL_HOME=/tmp/install
 DSH_STATE_DSH_HOME=/tmp/ab
 DSH_STATE_PORTABLE=1
 DSH_STATE_PLATFORM=mac-arm64
-DSH_STATE_VERSION=0.1.2-alpha.2
+DSH_STATE_VERSION=0.1.5-rc.2
 dsh_write_state "$2/.dsh-installer-state.env"
 DSH_PORTABLE_MODE=1 dsh_read_state "$2"
 [[ "$DSH_STATE_DSH_HOME" == /tmp/ab ]]

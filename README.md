@@ -10,9 +10,9 @@ install Node.js, pnpm, Git, or contact npm/GitHub during installation.
 
 The installer project is independent from DeepSeek AI. DeepSeek Harness is a
 developer preview and can make compatibility-breaking changes. The pinned
-release is `@deepseek-ai/dsh@0.1.2-alpha.2` from upstream tag
-`dsh-v0.1.2-alpha.2` and commit
-`0a53fb55bea101816fa226bb964ae2bed71c343b`.
+release is `@deepseek-ai/dsh@0.1.5-rc.2` from upstream tag
+`dsh-v0.1.5-rc.2` and commit
+`fb2c4b9e698e30edb738bca4cf0618587db7d203`.
 
 ## Bundle contents
 

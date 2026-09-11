@@ -20,6 +20,12 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(lock["packages"][""]["dependencies"], expected)
         self.assertEqual(lock["packages"]["node_modules/@deepseek-ai/dsh"]["version"], DSH_VERSION)
         self.assertEqual(lock["packages"]["node_modules/pnpm"]["version"], PNPM_VERSION)
+        install_script_packages = {
+            f"{path.rsplit('node_modules/', 1)[1]}@{metadata['version']}": True
+            for path, metadata in lock["packages"].items()
+            if path and metadata.get("hasInstallScript") is True
+        }
+        self.assertEqual(install_script_packages, ALLOWED_INSTALL_SCRIPTS)
 
     def test_supported_platforms_pin_node_checksums(self) -> None:
         self.assertEqual(set(PLATFORMS), {"win-x64", "linux-x64", "mac-x64", "mac-arm64"})
